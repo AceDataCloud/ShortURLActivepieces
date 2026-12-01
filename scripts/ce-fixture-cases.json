@@ -1,0 +1,55 @@
+{
+  "route": "/shorturl",
+  "logoSha256": "ff861638a8d87b42497802c15a9470b554a632d66dd5c74edb4c63e520127d54",
+  "cases": [
+    {
+      "name": "shorten_public_url",
+      "input": {
+        "destinationUrl": "https://example.org/article?view=full#start"
+      },
+      "expected": {
+        "shortUrl": "https://surl.id/activepieces-fixture"
+      },
+      "error": null,
+      "request": {
+        "content": "https://example.org/article?view=full#start"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "url": "https://surl.id/activepieces-fixture"
+          }
+        }
+      }
+    },
+    {
+      "name": "reject_invalid_url",
+      "input": {
+        "destinationUrl": "file:///tmp/fixture"
+      },
+      "expected": null,
+      "error": "absolute HTTP or HTTPS",
+      "request": null,
+      "response": null
+    },
+    {
+      "name": "preserve_rate_limit",
+      "input": {
+        "destinationUrl": "https://example.org/fixture-rate-limited"
+      },
+      "expected": null,
+      "error": "HTTP 429",
+      "request": {
+        "content": "https://example.org/fixture-rate-limited"
+      },
+      "response": {
+        "status": 429,
+        "body": {
+          "error": "fixture rate limit"
+        }
+      }
+    }
+  ]
+}

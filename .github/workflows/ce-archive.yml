@@ -1,0 +1,78 @@
+name: Activepieces CE native test
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Install the exact public npm release instead of the archive
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+      - name: Pack exact files
+        run: npm pack --json > "$RUNNER_TEMP/ace-piece-pack.json"
+      - name: Start official CE with isolated synthetic HTTPS fixture
+        run: |
+          python3 - <<'PY'
+          import os,pathlib,secrets
+          target=pathlib.Path(os.environ['RUNNER_TEMP'])/'ace-ce.env'
+          target.touch(mode=0o600)
+          target.write_text('AP_JWT_SECRET='+secrets.token_hex(32)+'\nAP_ENCRYPTION_KEY='+secrets.token_hex(16)+'\n')
+          PY
+          mkdir -p "$RUNNER_TEMP/ce-fixture" "$RUNNER_TEMP/ce-results"
+          cp scripts/ce-fixture.cjs scripts/ce-fixture-cases.json "$RUNNER_TEMP/ce-fixture/"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=api.acedata.cloud' \
+            -addext 'subjectAltName=DNS:api.acedata.cloud' -keyout "$RUNNER_TEMP/ce-fixture/server.key" \
+            -out "$RUNNER_TEMP/ce-fixture/server.pem" >/dev/null 2>&1
+          chmod 644 "$RUNNER_TEMP/ce-fixture/server.key"
+          touch "$RUNNER_TEMP/ce-results/fixture-requests.jsonl"
+          chmod 666 "$RUNNER_TEMP/ce-results/fixture-requests.jsonl"
+          docker run -d --name ace-ce-candidate -p 127.0.0.1:39128:80 \
+            --env-file "$RUNNER_TEMP/ace-ce.env" \
+            -e AP_DB_TYPE=PGLITE -e AP_REDIS_TYPE=MEMORY -e AP_PIECES_SYNC_MODE=NONE \
+            -e AP_TELEMETRY_ENABLED=false -e AP_EXECUTION_MODE=UNSANDBOXED \
+            -e AP_FRONTEND_URL=http://127.0.0.1:39128 -e NODE_EXTRA_CA_CERTS=/ace-ce-fixture/server.pem \
+            --add-host api.acedata.cloud:127.0.0.1 \
+            -v "$RUNNER_TEMP/ce-fixture:/ace-ce-fixture:ro" \
+            -v "$RUNNER_TEMP/ce-results/fixture-requests.jsonl:/ace-ce-results/fixture-requests.jsonl" \
+            activepieces/activepieces@sha256:be0ff0426f5fa81e4c60d2ee8cef17bed2d5d053726b001949b4e5cd02c96f45
+          docker exec -u 0 ace-ce-candidate sh -ec '
+            binary=$(command -v node)
+            if [ -L "$binary" ]; then binary=$(readlink -f "$binary"); fi
+            mv "$binary" "$binary.real"
+            printf "#!/bin/sh\nexport NODE_EXTRA_CA_CERTS=/ace-ce-fixture/server.pem\nexec \"%s.real\" \"\$@\"\n" "$binary" > "$binary"
+            chmod 755 "$binary"
+          '
+          docker exec --detach ace-ce-candidate node /ace-ce-fixture/ce-fixture.cjs
+          for i in $(seq 1 30); do
+            if docker exec ace-ce-candidate node -e 'fetch("https://api.acedata.cloud/fixture-health").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Run import and fixture execution
+        env:
+          REGISTRY_INSTALL: ${{ inputs.registry }}
+        run: |
+          mode=ARCHIVE
+          if [[ "$REGISTRY_INSTALL" == true ]]; then mode=REGISTRY; fi
+          python3 scripts/verify-ce-archive.py "$RUNNER_TEMP/ace-piece-pack.json" "$RUNNER_TEMP/ce-results/ce-proof.json" "$mode"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ce-proof
+          path: ${{ runner.temp }}/ce-results
+      - if: always()
+        run: |
+          docker rm -f ace-ce-candidate || true
+          rm -f "$RUNNER_TEMP/ace-ce.env" "$RUNNER_TEMP/ce-fixture/server.key"
