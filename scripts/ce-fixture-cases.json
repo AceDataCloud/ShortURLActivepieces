@@ -50,6 +50,52 @@
           "error": "fixture rate limit"
         }
       }
+    },
+    {
+      "name": "provider_rejected",
+      "input": {
+        "destinationUrl": "https://example.org/rejected"
+      },
+      "expected": null,
+      "error": "did not return a short link",
+      "request": {
+        "content": "https://example.org/rejected"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "success": false,
+          "error": "fixture private"
+        }
+      }
+    },
+    {
+      "name": "missing_short_link",
+      "input": {
+        "destinationUrl": "https://example.org/missing"
+      },
+      "expected": null,
+      "error": "valid short link",
+      "request": {
+        "content": "https://example.org/missing"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "embedded_credentials_rejected",
+      "input": {
+        "destinationUrl": "https://user:pass@example.org/"
+      },
+      "expected": null,
+      "error": "absolute HTTP or HTTPS",
+      "request": null,
+      "response": null
     }
   ]
 }

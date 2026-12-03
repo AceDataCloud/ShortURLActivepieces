@@ -13,6 +13,14 @@ jobs:
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.94.0'
+            image: 'activepieces/activepieces@sha256:be0ff0426f5fa81e4c60d2ee8cef17bed2d5d053726b001949b4e5cd02c96f45'
+          - version: '0.94.0-hotfix.1'
+            image: 'activepieces/activepieces@sha256:a5c27a6de7f3de4ba0192f43a0e6860f83254fb43b2bf5ab83965c44cc97d132'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,7 +54,7 @@ jobs:
             --add-host api.acedata.cloud:127.0.0.1 \
             -v "$RUNNER_TEMP/ce-fixture:/ace-ce-fixture:ro" \
             -v "$RUNNER_TEMP/ce-results/fixture-requests.jsonl:/ace-ce-results/fixture-requests.jsonl" \
-            activepieces/activepieces@sha256:be0ff0426f5fa81e4c60d2ee8cef17bed2d5d053726b001949b4e5cd02c96f45
+            "${{ matrix.image }}"
           docker exec -u 0 ace-ce-candidate sh -ec '
             binary=$(command -v node)
             if [ -L "$binary" ]; then binary=$(readlink -f "$binary"); fi
@@ -63,6 +71,7 @@ jobs:
       - name: Run import and fixture execution
         env:
           REGISTRY_INSTALL: ${{ inputs.registry }}
+          CE_HOST_VERSION: ${{ matrix.version }}
         run: |
           mode=ARCHIVE
           if [[ "$REGISTRY_INSTALL" == true ]]; then mode=REGISTRY; fi
@@ -70,7 +79,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ce-proof
+          name: ce-proof-${{ matrix.version }}
           path: ${{ runner.temp }}/ce-results
       - if: always()
         run: |

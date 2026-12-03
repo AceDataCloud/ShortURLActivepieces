@@ -1,11 +1,10 @@
-import { HttpMethod } from '@activepieces/pieces-common';
 import { httpClient } from './secure-http';
 
 type ApiPath = '/shorturl';
 
 export async function post(token: string, path: ApiPath, body: Record<string, unknown>): Promise<unknown> {
   const response = await httpClient.sendRequest<unknown>({
-    method: HttpMethod.POST,
+    method: 'POST',
     url: 'https://api.acedata.cloud' + path,
     headers: {
       Authorization: 'Bearer ' + token,
