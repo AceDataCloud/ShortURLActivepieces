@@ -34,7 +34,7 @@
             "pieceName": "@acedatacloud/piece-short-url",
             "actionName": "shorten_url",
             "sampleData": {},
-            "pieceVersion": "0.1.0",
+            "pieceVersion": "0.1.1",
             "propertySettings": {
               "destinationUrl": {
                 "type": "MANUAL"

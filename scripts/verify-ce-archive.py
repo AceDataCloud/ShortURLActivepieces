@@ -1,5 +1,7 @@
-"""Install the packed candidate in a disposable, unmodified Activepieces CE container."""
+"""Install the candidate in disposable Activepieces CE with an isolated HTTPS fixture."""
+import base64
 import hashlib
+import os
 from copy import deepcopy
 from http.client import HTTPException
 import json
@@ -8,6 +10,7 @@ import secrets
 import sys
 import time
 from urllib.error import HTTPError
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 BASE = "http://127.0.0.1:39128/api/v1"
@@ -56,11 +59,56 @@ def archive_request(pack, archive):
     return b"".join(parts), "multipart/form-data; boundary=" + boundary
 
 
+
+def read_registry(url):
+    parsed = urlsplit(url)
+    assert parsed.scheme == 'https' and parsed.netloc == 'registry.npmjs.org'
+    with urlopen(Request(url, headers={'Cache-Control': 'no-cache'}), timeout=30) as response:
+        assert response.status == 200 and urlsplit(response.geturl()).netloc == 'registry.npmjs.org'
+        return response.read()
+
+
+def verify_public_assembly(pack, archive, output):
+    name, version = pack['name'], pack['version']
+    metadata_url = 'https://registry.npmjs.org/' + quote(name, safe='@') + '/' + version
+    metadata = json.loads(read_registry(metadata_url))
+    assert (metadata['name'], metadata['version']) == (name, version)
+    assert '@activepieces/pieces-common' not in metadata.get('dependencies', {})
+    assert metadata.get('dependencies', {}).get('@activepieces/pieces-framework') == '0.32.0'
+    archive_url = metadata['dist']['tarball']
+    data = read_registry(archive_url)
+    sha512 = hashlib.sha512(data)
+    integrity = 'sha512-' + base64.b64encode(sha512.digest()).decode()
+    assert metadata['dist']['integrity'] == pack['integrity'] == integrity
+    assert data == archive.read_bytes()
+    attestation_url = metadata['dist']['attestations']['url']
+    statement = next(item for item in json.loads(read_registry(attestation_url))['attestations']
+                     if item['predicateType'] == 'https://slsa.dev/provenance/v1')
+    envelope = statement['bundle']['dsseEnvelope']
+    assert envelope['signatures']
+    attestation = json.loads(base64.b64decode(envelope['payload']))
+    assert any(subject['digest'].get('sha512') == sha512.hexdigest() for subject in attestation['subject'])
+    definition = attestation['predicate']['buildDefinition']
+    workflow = definition['externalParameters']['workflow']
+    repo = 'https://github.com/AceDataCloud/ShortURLActivepieces'
+    source_commit = os.environ['GITHUB_SHA']
+    assert workflow['repository'] == repo and workflow['ref'] == 'refs/tags/v' + version
+    assert any(item['digest'].get('gitCommit') == source_commit for item in definition['resolvedDependencies'])
+    proof = {'package': name, 'version': version, 'metadata_url': metadata_url, 'tarball_url': archive_url,
+             'integrity': integrity, 'sha256': hashlib.sha256(data).hexdigest(),
+             'attestation_url': attestation_url, 'workflow': workflow, 'source_commit': source_commit,
+             'subject_matches_archive': True}
+    (output / archive.name).write_bytes(data)
+    (output / 'npm-proof.json').write_text(json.dumps(proof, indent=2) + '\n')
+
+
 def main():
     mode = sys.argv[3] if len(sys.argv) > 3 else 'ARCHIVE'
     assert mode in ('ARCHIVE', 'REGISTRY')
     pack = json.loads(Path(sys.argv[1]).read_text())[0]
     archive = Path(pack['filename'])
+    if mode == 'REGISTRY':
+        verify_public_assembly(pack, archive, Path(sys.argv[2]).parent)
     config = json.loads(Path('scripts/ce-fixture-cases.json').read_text())
     example = json.loads(next(Path('examples').glob('*-quickstart.json')).read_text())
     flow = example['flows'][0]
@@ -140,7 +188,7 @@ def main():
     log=Path(sys.argv[2]).parent/'fixture-requests.jsonl'
     lines=[json.loads(line) for line in log.read_text().splitlines()]
     assert lines==[{'method':'POST','path':config['route'],'case':t['name'],'status':t['response']['status']} for t in config['cases'] if t['request'] is not None],lines
-    result={'host':'activepieces/activepieces:0.94.0','package':pack['name'],'version':pack['version'],'source':mode,
+    result={'host':'activepieces/activepieces:' + os.environ.get('CE_HOST_VERSION', '0.94.0'),'package':pack['name'],'version':pack['version'],'source':mode,
       'archive_sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'install_http':201,'import_http':200,'actions':list(metadata['actions']),
       'logo_sha256':config['logoSha256'],'connections_empty_before_tests':True,'retries_disabled':True,'cases':receipts,
       'fixture_requests':lines,'production_api_requests':0,'paid_calls':0}

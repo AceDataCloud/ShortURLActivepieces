@@ -29,3 +29,15 @@ test('rejects a malformed result or rate limit without replay', async t => {
   await assert.rejects(shortenUrl.run({auth,propsValue:{destinationUrl}}),/HTTP 429/);
   assert.equal(mock.mock.callCount(),2);
 });
+
+test('a provider failure or missing URL does not become a short link', async t => {
+  const mock = t.mock.method(httpClient, 'sendRequest', async () => ({ status: 200, body: { success: false, error: 'private' } }));
+  await assert.rejects(shortenUrl.run({ auth, propsValue: { destinationUrl } }), error => {
+    assert.match(error.message, /did not return a short link/);
+    assert.doesNotMatch(error.message, /private/);
+    return true;
+  });
+  mock.mock.mockImplementation(async () => ({ status: 200, body: { success: true, data: {} } }));
+  await assert.rejects(shortenUrl.run({ auth, propsValue: { destinationUrl } }), /valid short link/);
+  assert.equal(mock.mock.callCount(), 2);
+});
